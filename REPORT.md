@@ -1,6 +1,6 @@
 # Báo cáo Lab Day 17 — Agent Knowledge Base
 
-**Họ tên:** TODO(người dùng) · **MSSV:** TODO(người dùng) · **Provider / model:** `LLM_PROVIDER=openai`, `MODEL_STRONG=gpt-4o`, `MODEL_FAST=gpt-4o-mini` (giá dùng để tính: 2.50 / 10 và 0.15 / 0.60 USD per 1M token vào / ra, đặt qua biến `PRICE_*` lúc chạy)
+**Họ tên:** Nguyễn Đức Huân · **MSSV:** 2A202603690 · **Provider / model:** `LLM_PROVIDER=openai`, `MODEL_STRONG=gpt-4o`, `MODEL_FAST=gpt-4o-mini` (giá dùng để tính: 2.50 / 10 và 0.15 / 0.60 USD per 1M token vào / ra, đặt qua biến `PRICE_*` lúc chạy)
 
 > Lab dùng OpenAI thay cho Claude (không có key Anthropic). Mọi số liệu dưới đây lấy từ một lần chạy, có cache, trong `out/`.
 
@@ -104,14 +104,12 @@ Chi phí so với flat: trung bình **2.7 lời gọi so với 1.0**, **3179 so 
 3. **Điểm hoà vốn:** N* = chi phí index ÷ (chi phí mỗi câu của baseline − chi phí mỗi câu của hệ thống).
    - wiki: rẻ hơn flat $0.0002/câu, nên cần **≈1550 câu** để hoà vốn; so với agentic thì **≈368 câu**. Nhưng wiki kém hơn 36 điểm accuracy, nên hoà vốn về chi phí không có nhiều ý nghĩa.
    - graph và hybrid: **không bao giờ hoà vốn**, vì mỗi câu đắt hơn flat ($0.0071–0.0074 so với $0.0031) do context dài gấp khoảng 2.6 lần.
-4. **Kiểm tra tay 5 câu** (`out/notes/manual_judge_check.md`: q09 wiki, q07 hybrid, q12 graph, q18 wiki, q11 wiki): đồng ý với judge **TODO(người dùng)/5**. Thiên lệch có thể có: judge cùng model với generator (gpt-4o) và đã chấm sai có hệ thống các câu từ chối. Quy tắc riêng cho câu unanswerable có vẻ bị áp dụng cho cả câu có đáp án, ví dụ q11 wiki được chấm 1.0 với lý do "correctly … does not cover". Judge cũng chấm nhẹ tay câu "đoán đúng", ví dụ closed_book q10 được 1.0 chỉ vì đoán "No".
+4. **Kiểm tra tay 5 câu** (`out/notes/manual_judge_check.md`: q09 wiki, q07 hybrid, q12 graph, q18 wiki, q11 wiki): đồng ý với judge **4/5**. Đồng ý ở q09 (0), q07 (0.5, thiếu betweenness), q12 (1) và q18 (0.5, thiếu ý "chỉ ở bản major sau" và "major ~1 lần/năm"). Không đồng ý ở q11 wiki: câu trả lời chỉ là từ chối, không nêu mâu thuẫn PDF, nên đáng 0 chứ không phải 1.0. Thiên lệch có thể có: judge cùng model với generator (gpt-4o) và đã chấm sai có hệ thống các câu từ chối. Quy tắc riêng cho câu unanswerable có vẻ bị áp dụng cho cả câu có đáp án, ví dụ q11 wiki được chấm 1.0 với lý do "correctly … does not cover". Judge cũng chấm nhẹ tay câu "đoán đúng", ví dụ closed_book q10 được 1.0 chỉ vì đoán "No".
 
 **Giới hạn:** chỉ có 25 câu và chạy 1 lần (cache giữ cố định câu trả lời, không đo được độ dao động); judge và generator cùng model; giá token là giá công bố của OpenAI. Tổng chi phí LLM của cả lab ước tính khoảng **$2.5**: 643 lời gọi, 750k token vào / 137k token ra, gồm index wiki $0.32, index graph $0.96, community summaries $0.17, các hệ thống trong benchmark khoảng $0.63, cùng judge và các lần chạy thử. Bonus Global summaries (Louvain → 25 cộng đồng ≥ 3 node, 25 lời gọi, $0.17): trên 6 câu aggregation và multi_hop, global mode được 3.0/6 điểm, thua graph (4.5/6) và flat (5.0/6). Ở q07, q17 và q06, các bản tóm tắt cộng đồng làm mất chi tiết cần thiết.
 
 ## 8. Khuyến nghị
 
-> TODO(người dùng): duyệt lại đoạn nháp này trước khi nộp.
-
-*"Với một bộ tài liệu SDK thật của công ty, tôi sẽ chọn **flat RAG (heading chunks + BM25), cộng agentic loop cho câu nhiều phần**, vì…"*
+*"Với một bộ tài liệu SDK thật của công ty, tôi sẽ chọn **flat RAG (heading chunks + BM25), cộng agentic loop cho câu nhiều phần**, vì đó là cấu hình rẻ nhất mà chưa hệ thống nào vượt được một cách có ý nghĩa thống kê."*
 
 Flat đạt 90–94% với chi phí $0.0031/câu và 1 lời gọi. Không hệ thống nào khác hơn flat với CI loại trừ 0. Agentic chỉ đắt hơn 20%/câu nhờ judge dùng model rẻ, và thắng ở aggregation/multi_hop (q07, q18). Graph và hybrid tốn gấp 2.3–2.4 lần mỗi câu, cộng $0.96 tiền index, mà không bao giờ hoà vốn. Wiki đã biên dịch làm mất chi tiết (accuracy nghiêm chỉ 26%) và còn bịa nguồn. Graph chỉ đáng đầu tư khi có bộ lọc evidence chặt hơn (kiểm tra head/tail có trong câu trích) và nhiều câu dạng mâu thuẫn hoặc cross‑component hơn. Trên benchmark này, lợi thế của graph chưa xuất hiện.

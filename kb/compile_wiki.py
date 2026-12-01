@@ -86,8 +86,18 @@ def page_notes(page: dict) -> dict:
     """Summary, topics (filtered to TOPICS, default ['examples'] for example pages else
     ['getting-started']) and facts (list of str) for one page. Use the fast tier.
     Send the page as 'Title / slug / section / markdown (first ~6000 chars)' plus the topic list."""
-    # Part 4 — TODO: prompt the fast model with NOTES_SYSTEM, parse JSON, validate topics
-    raise NotImplementedError("TODO(Part 4): prompt the fast model with NOTES_SYSTEM, parse JSON, validate topics")
+    topic_list = "\n".join(f"- {t}: {d}" for t, d in TOPICS.items())
+    prompt = (f"Topic ids:\n{topic_list}\n\n"
+              f"Title: {page['title']}\nSlug: {page['slug']}\nSection: {page.get('section', '')}\n\n"
+              f"Markdown:\n{page['markdown'][:6000]}")
+    raw = llm.parse_json(llm.chat(prompt, system=NOTES_SYSTEM, tier="fast", max_tokens=1200), default={})
+    if not isinstance(raw, dict):
+        raw = {}
+    topics = [t for t in dict.fromkeys(str(t).strip() for t in raw.get("topics") or []) if t in TOPICS][:3]
+    if not topics:
+        topics = ["examples"] if page.get("section") == "examples" else ["getting-started"]
+    facts = [str(f).strip() for f in raw.get("facts") or [] if str(f).strip()][:10]
+    return {"summary": str(raw.get("summary") or page["title"]).strip(), "topics": topics, "facts": facts}
 
 
 def enrich(pages: list[dict]) -> dict[str, dict]:
@@ -115,8 +125,27 @@ def find_near_duplicates(pages: list[dict], threshold: float = 0.5) -> dict[str,
     (so timeline-js-* wins over timeline-react-*). Compare only pages from different sections
     to keep it fast. Never map a canonical page to something else.
     """
-    # Part 4 — TODO: pairwise Jaccard on shingles across sections
-    raise NotImplementedError("TODO(Part 4): pairwise Jaccard on shingles across sections")
+    sh = {p["slug"]: shingles(p["markdown"]) for p in pages}
+    best: dict[str, tuple[float, str]] = {}          # duplicate -> (jaccard, canonical)
+    canonical: set[str] = set()
+    ordered = sorted(pages, key=lambda p: p["slug"])
+    for i, a in enumerate(ordered):
+        for b in ordered[i + 1:]:
+            if a.get("section") == b.get("section"):
+                continue
+            sa, sb = sh[a["slug"]], sh[b["slug"]]
+            if not sa or not sb:
+                continue
+            jac = len(sa & sb) / len(sa | sb)
+            if jac < threshold:
+                continue
+            canon_slug, dup_slug = a["slug"], b["slug"]   # a sorts first -> canonical
+            if dup_slug in canonical or canon_slug in best:
+                continue                                  # never remap a canonical page
+            if jac > best.get(dup_slug, (0.0, ""))[0]:
+                best[dup_slug] = (jac, canon_slug)
+                canonical.add(canon_slug)
+    return {d: c for d, (_, c) in best.items() if d not in canonical}
 
 
 # ------------------------------------------------------------------ 3. compile
@@ -127,8 +156,16 @@ def compile_topic(topic: str, member_facts: list[tuple[str, str]], related_facts
     member_facts / related_facts: [(slug, fact)]. Related facts come from pages NOT tagged with this
     topic; they are what lets the compiler notice cross-page conflicts. duplicates: [(dup, canonical)].
     """
-    # Part 4 — TODO: format the facts by source, call the strong model
-    raise NotImplementedError("TODO(Part 4): format the facts by source, call the strong model")
+    def lines(facts: list[tuple[str, str]]) -> str:
+        return "\n".join(f"[{slug}] {fact}" for slug, fact in facts) or "(none)"
+
+    dup_text = "\n".join(f"- {d} duplicates {c} (facts taken from {c})" for d, c in duplicates) or "(none)"
+    prompt = (f"Topic id: {topic}\nTopic scope: {TOPICS.get(topic, topic)}\n\n"
+              f"Facts from pages tagged with this topic:\n{lines(member_facts)}\n\n"
+              f"Related facts from OTHER pages (check them for agreement or contradiction):\n{lines(related_facts)}\n\n"
+              f"Near-duplicate pages:\n{dup_text}\n\n"
+              "Write the article now.")
+    return llm.chat(prompt, system=COMPILE_SYSTEM, tier="strong", max_tokens=2500).strip()
 
 
 def build(limit: int | None = None) -> dict:
@@ -150,8 +187,7 @@ def build(limit: int | None = None) -> dict:
     jobs = []
     for topic, slugs in sorted(by_topic.items()):
         members = [(s, f) for s in slugs if s not in dup for f in notes[s]["facts"]]
-        query = tokenize(TOPICS[topic] + " " + " ".join(f for _, f in members)[:1500])
-        related = [all_facts[i] for i, _ in fact_index.top(query, 40) if all_facts[i][0] not in slugs][:15]
+        related = related_facts(members, all_facts, fact_index, set(slugs))
         dups = [(d, c) for d, c in dup.items() if d in slugs or c in slugs]
         jobs.append((topic, members, related, dups))
     print(f"  compiling {len(jobs)} topic articles ...")
@@ -182,6 +218,24 @@ def build(limit: int | None = None) -> dict:
     else:
         _save_index_cost("wiki", stats)
     return stats
+
+
+def related_facts(members: list[tuple[str, str]], all_facts: list[tuple[str, str]], fact_index: BM25,
+                  member_slugs: set[str], per_fact: int = 3, k: int = 30) -> list[tuple[str, str]]:
+    """Facts from OTHER pages that talk about the same thing as some member fact.
+
+    One BM25 query per member fact (a topic-wide query is swamped by the members' own facts), keeping
+    its `per_fact` best non-member neighbours. Raw BM25 scores are not comparable across queries, so each
+    neighbour is scored relative to the best possible match for that query (score / top score)."""
+    best: dict[int, float] = {}
+    for _, fact in members:
+        hits = fact_index.top(tokenize(fact), 12)
+        if not hits:
+            continue
+        top = hits[0][1]
+        for i, sc in [h for h in hits if all_facts[h[0]][0] not in member_slugs][:per_fact]:
+            best[i] = max(best.get(i, 0.0), sc / top)
+    return [all_facts[i] for i in sorted(best, key=lambda i: -best[i])][:k]
 
 
 def _save_index_cost(name: str, stats: dict) -> None:
